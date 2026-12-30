@@ -66,3 +66,61 @@ jobs:
       with:
         path: ${{ github.workspace }}/.ccache
         key: ${{ env.cache-name }}-${{ github.base_ref }}${{ github.ref_name }}-${{ github.run_id }}
+
+  freebsd-i386:
+    # FreeBSD/i386 still has a 32-bit time_t. Its last version is 14. An amd64
+    # kernel can run it, so only the userland is i386 here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      cache-name: cmake-i386-freebsd
+    steps:
+    - name: Checkout GDAL
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Restore cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: ${{ env.cache-name }}-${{ github.base_ref }}${{ github.ref_name }}-${{ github.run_id }}
+        restore-keys: |
+          ${{ env.cache-name }}-${{ github.base_ref }}
+          ${{ env.cache-name }}
+    - name: Build and test
+      uses: vmactions/freebsd-vm@6039daf7922cbb2e6f15e364505b13e777a06c45 # v1.6.2
+      with:
+        release: "14"
+        prepare: |
+          set -e
+          release=$(freebsd-version -u | sed 's/-p[0-9]*$//')
+          mkdir -p /i386/gdal
+          fetch -o /tmp/base.txz \
+              "https://download.freebsd.org/releases/i386/i386/$release/base.txz"
+          tar -xf /tmp/base.txz -C /i386
+          cp /etc/resolv.conf /i386/etc/
+          mount -t devfs devfs /i386/dev
+          export UNAME_m=i386 UNAME_p=i386 ASSUME_ALWAYS_YES=yes
+          chroot /i386 pkg install -y ccache cmake-core curl expat geos googletest \
+              libgeotiff libxml2 ninja pkgconf proj sqlite3 tiff
+        run: |
+          set -e
+          mkdir -p "$GITHUB_WORKSPACE/.ccache"
+          mount -t nullfs "$GITHUB_WORKSPACE" /i386/gdal
+          export UNAME_m=i386 UNAME_p=i386
+          export CCACHE_DIR=/gdal/.ccache
+          export CCACHE_BASEDIR=/gdal
+          export CCACHE_MAXSIZE=500M
+          chroot /i386 ccache -z
+          chroot /i386 cmake -Werror=dev -G Ninja -S /gdal -B /build -DUSE_CCACHE=ON \
+              -DCMAKE_PREFIX_PATH=/usr/local -DUSE_EXTERNAL_GTEST=ON \
+              -DBUILD_PYTHON_BINDINGS=OFF -DWERROR_DEV_FLAG="-Werror=dev"
+          chroot /i386 cmake --build /build
+          chroot /i386 ctest --test-dir /build -V --output-on-failure -R test-unit
+          chroot /i386 ccache -s
+          umount /i386/gdal
+    - name: Save cache
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: ${{ env.cache-name }}-${{ github.base_ref }}${{ github.ref_name }}-${{ github.run_id }}
