@@ -523,6 +523,10 @@ class GDAL_Handler(BaseHTTPRequestHandler):
 
 
 class GDAL_HttpServer(HTTPServer):
+    # With the default of 5, multi-threaded tests can overflow the queue. That
+    # delays them on Linux, while FreeBSD refuses the connections
+    request_queue_size = 128
+
     def __init__(self, server_address, handlerClass):
         HTTPServer.__init__(self, server_address, handlerClass)
         self.running = False
