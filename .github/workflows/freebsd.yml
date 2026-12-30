@@ -1,0 +1,68 @@
+name: FreeBSD build
+
+on:
+    push:
+        paths-ignore:
+            - 'doc/**'
+            - 'docker/**'
+        branches-ignore:
+            - 'backport**'
+            - 'dependabot**'
+    pull_request:
+        paths-ignore:
+            - 'doc/**'
+            - 'docker/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read  #  to fetch code (actions/checkout)
+
+jobs:
+
+  freebsd:
+    # FreeBSD runs in a virtual machine
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      cache-name: cmake-freebsd
+    steps:
+    - name: Checkout GDAL
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Restore cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: ${{ env.cache-name }}-${{ github.base_ref }}${{ github.ref_name }}-${{ github.run_id }}
+        restore-keys: |
+          ${{ env.cache-name }}-${{ github.base_ref }}
+          ${{ env.cache-name }}
+    - name: Build and test
+      uses: vmactions/freebsd-vm@6039daf7922cbb2e6f15e364505b13e777a06c45 # v1.6.2
+      with:
+        release: "15"
+        prepare: |
+          pkg install -y ccache cmake-core curl expat geos googletest libgeotiff \
+              libxml2 ninja pkgconf proj sqlite3 tiff
+        run: |
+          set -e
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
+          export CCACHE_BASEDIR="$GITHUB_WORKSPACE"
+          export CCACHE_MAXSIZE=500M
+          ccache -z
+          # Build outside of the workspace, which is copied back afterwards
+          cmake -Werror=dev -G Ninja -S . -B "$HOME/build" -DUSE_CCACHE=ON \
+              -DCMAKE_PREFIX_PATH=/usr/local -DUSE_EXTERNAL_GTEST=ON \
+              -DBUILD_PYTHON_BINDINGS=OFF -DWERROR_DEV_FLAG="-Werror=dev"
+          cmake --build "$HOME/build"
+          ctest --test-dir "$HOME/build" -V --output-on-failure -R test-unit
+          ccache -s
+    - name: Save cache
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: ${{ env.cache-name }}-${{ github.base_ref }}${{ github.ref_name }}-${{ github.run_id }}
